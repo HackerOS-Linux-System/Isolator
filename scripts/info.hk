@@ -1,5 +1,20 @@
-// curl
+[metadata]
+-> name    => isolator
+-> version => 0.6.0
+-> authors => HackerOS Team
+-> license => see upstream
+-> tags    => "hackeros"
+-> bins.isolator => "bin/isolator"
 
-> sudo curl -L https://github.com/HackerOS-Linux-System/Isolator/releases/download/v0.6/isolator -o /usr/bin/isolator
-> sudo chmod a+x /usr/bin/isolator
-> isolator init
+[description]
+-> summary => Isolator
+
+[specs]
+-> arch => x86_64
+
+[sandbox]
+-> disabled => true
+
+[recipe]
+-> asset.n1 => "https://github.com/HackerOS-Linux-System/Isolator/releases/download/v0.6/isolator cfa48f82c03ac55da6554d4316f4d026cf4a609e77e07c49c182bb521c3dabe8 bin/isolator"
+-> init => "bin/isolator init"
