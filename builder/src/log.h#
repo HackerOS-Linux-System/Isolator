@@ -1,9 +1,13 @@
+using: 2027
+
+get [bit::colors]
+
 pub fn banner() is
-    write(bold(yellow("⚠ Builder is experimental — partial/best-effort, not a production image builder yet.")))
-    write("")
+    writeln(colors::bold(colors::yellow("⚠ Builder is experimental — partial/best-effort, not a production image builder yet.")))
+    writeln("")
 end
 
-pub fn log_step(s: string) is write(cyan("→ ") + s) end
-pub fn log_done(s: string) is write(green("✓ ") + s) end
-pub fn log_warn(s: string) is write(yellow("⚠ ") + s) end
-pub fn log_err(s: string)  is write(red("✗ ") + s) end
+pub fn log_step(s: string) is writeln(colors::cyan("→ ") + s) end
+pub fn log_done(s: string) is writeln(colors::green("✓ ") + s) end
+pub fn log_warn(s: string) is writeln(colors::yellow("⚠ ") + s) end
+pub fn log_err(s: string)  is writeln(colors::red("✗ ") + s) end
