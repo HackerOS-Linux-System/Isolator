@@ -3,33 +3,38 @@ using: 2027
 get [workspace::shared]
 
 
-;; packageNameRe matches safe package/container identifiers: letters, digits,
-;; dot, underscore, plus and hyphen, with an optional leading '@' (used by
-;; package-manager *group* identifiers, e.g. dnf's "@kde-desktop-environment").
-;; '@' has no special meaning to /bin/sh when it appears in an ordinary
-;; argument like this, so allowing it doesn't weaken the shell-injection
-;; protection this function exists for.
-pub let PACKAGE_NAME_PATTERN: string = r"^@?[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$"
-
 ;; validate_package_name rejects anything that is not a plain, shell-safe
-;; identifier. It is used on every user-supplied package name *and* on every
-;; package name coming from the remote repository JSON before it is ever
-;; concatenated into a command string that gets executed inside a container.
-;; Returns "" on success, or an error message.
+;; identifier: opcjonalne '@' (grupy dnf), potem litera/cyfra, dalej litery,
+;; cyfry, '.', '_', '+', '-'; najwyżej 128 znaków po '@'.
+;;
+;; Ręczna pętla zamiast regex_match: runtime kompiluje wzorzec przy każdym
+;; wywołaniu (~1,2 ms), co przy 10 tys. pakietów dawało ~13 s na KAŻDĄ komendę.
+fn is_alnum_code(c: int) -> bool is
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+end
+
+fn is_safe_name(name: string) -> bool is
+    let n: int = string_len(name)
+    let mut i: int = 0
+    if n > 0 && string_starts_with(name, "@") is i = 1 end
+    let start: int = i
+    if n - start < 1 || n - start > 128 is return false end
+    while i < n is
+        let c: int = __builtin_str_to_char_code(string_at(name, i))
+        ;; . = 46, _ = 95, + = 43, - = 45
+        if !is_alnum_code(c) && (i == start || (c != 46 && c != 95 && c != 43 && c != 45)) is
+            return false
+        end
+        i += 1
+    end
+    return true
+end
+
 pub fn validate_package_name(name: string) -> string is
     if name == "" is
         return "package name cannot be empty"
     end
-    ;; FIX: `re::is_match` (std -> regex) has no working backend on this
-    ;; compiler — undefined fn at codegen time. The only regex builtin
-    ;; that's actually wired up in codegen is the bare `regex_match`
-    ;; function, and its C runtime signature is
-    ;; `hsh_regex_match(pattern, text)` — pattern first, text second
-    ;; (confirmed in compiler/runtime/regex.c), the reverse of
-    ;; `is_match`'s (text, pattern) order. PACKAGE_NAME_PATTERN already
-    ;; anchors with ^...$, so this is still an effective full-string
-    ;; match, same as is_match was meant to provide.
-    if !regex_match(PACKAGE_NAME_PATTERN, name) is
+    if !is_safe_name(name) is
         return "package name \"" + name + "\" contains characters that are not allowed (only letters, digits, '.', '_', '+', '-')"
     end
     return ""
