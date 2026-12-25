@@ -1,4 +1,7 @@
-mod util
+using: 2027
+
+get [workspace::shared]
+
 
 pub struct Logger is
     pub path: string   ;; "" means stdout
@@ -27,7 +30,7 @@ end
 pub fn log_printf(l: Logger, msg: string) is
     let line: string = "isolator-daemon: " + util::format_rfc3339(time_ms() / 1000) + " " + msg + "\n"
     if l.path == "" is
-        write(string_trim_end_local(line))
+        writeln(string_trim_end_local(line))
     else is
         ;; `fs_append` exists in the interpreter but isn't wired into the
         ;; LLVM backend ("undefined fn: fs_append" at compile time), so
