@@ -1,4 +1,6 @@
-use "std -> strings" from "strings"
+using: 2027
+
+get [std::strings] from [*]
 
 struct Package is
     pub name:   string
