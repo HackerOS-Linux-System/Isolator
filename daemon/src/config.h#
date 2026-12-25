@@ -1,5 +1,7 @@
-mod hkfmt
-mod util
+using: 2027
+
+get [workspace::shared]
+
 
 pub struct DaemonConfig is
     pub update_interval_secs:     int
@@ -54,9 +56,9 @@ pub fn parse_duration_secs(s0: string) -> (int, bool) is
     return (total, true)
 end
 
-fn get_duration(m: HkMap, key: string) -> (int, bool) is
+fn get_duration(m: hkfmt::HkMap, key: string) -> (int, bool) is
     if !hkfmt::hkmap_has(m, key) is return (0, false) end
-    let v: HkValue = hkfmt::hkmap_get(m, key)
+    let v: hkfmt::HkValue = hkfmt::hkmap_get(m, key)
     if v.kind != "string" is return (0, false) end
     return parse_duration_secs(v.str_val)
 end
@@ -71,16 +73,16 @@ pub fn load_daemon_config(path: string) -> (string, DaemonConfig) is
     if path == "" is return ("", cfg) end
     if !file_exists(path) is return ("", cfg) end
 
-    let __dstr1: (string, HkDocument) = hkfmt::load_hk_file(path)
+    let __dstr1: (string, hkfmt::HkDocument) = hkfmt::load_hk_file(path)
     let err: string = __dstr1.0
-    let doc0: HkDocument = __dstr1.1
+    let doc0: hkfmt::HkDocument = __dstr1.1
     if err != "" is return ("parsing " + path + ": " + err, cfg) end
-    let __dstr2: (string, HkDocument) = hkfmt::resolve_interpolations(doc0)
+    let __dstr2: (string, hkfmt::HkDocument) = hkfmt::resolve_interpolations(doc0)
     let interp_err: string = __dstr2.0
-    let doc: HkDocument = __dstr2.1
+    let doc: hkfmt::HkDocument = __dstr2.1
     if interp_err != "" is return (interp_err, cfg) end
 
-    let sched: HkMap = hkfmt::hkdoc_section(doc, "schedule")
+    let sched: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "schedule")
     let __dstr3: (int, bool) = get_duration(sched, "update_interval")
     let u: int = __dstr3.0
     let uok: bool = __dstr3.1
@@ -94,19 +96,19 @@ pub fn load_daemon_config(path: string) -> (string, DaemonConfig) is
     let cok: bool = __dstr5.1
     if cok is cfg.clean_interval_secs = c end
     if hkfmt::hkmap_has(sched, "snapshot_before_update") is
-        let v: HkValue = hkfmt::hkmap_get(sched, "snapshot_before_update")
+        let v: hkfmt::HkValue = hkfmt::hkmap_get(sched, "snapshot_before_update")
         if v.kind == "bool" is cfg.snapshot_before_update = v.bool_val end
     end
 
-    let sock: HkMap = hkfmt::hkdoc_section(doc, "socket")
+    let sock: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "socket")
     if hkfmt::hkmap_has(sock, "path") is
-        let v: HkValue = hkfmt::hkmap_get(sock, "path")
+        let v: hkfmt::HkValue = hkfmt::hkmap_get(sock, "path")
         if v.kind == "string" && v.str_val != "" is cfg.socket_path = v.str_val end
     end
 
-    let log_sec: HkMap = hkfmt::hkdoc_section(doc, "log")
+    let log_sec: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "log")
     if hkfmt::hkmap_has(log_sec, "path") is
-        let v: HkValue = hkfmt::hkmap_get(log_sec, "path")
+        let v: hkfmt::HkValue = hkfmt::hkmap_get(log_sec, "path")
         if v.kind == "string" is cfg.log_path = v.str_val end
     end
 
