@@ -1,0 +1,23 @@
+[package]
+-> name        => core
+-> version     => 0.8.0
+-> description => Isolator logic behind the isolator and isolated programs
+-> authors     => ["HackerOS-Linux-System"]
+-> license     => Apache-2.0
+-> lang        => h#
+
+[edition]
+-> edition => 2027
+
+[layout]
+-> src   => src
+-> entry => src/lib.h#
+
+[build]
+-> link => static
+
+[lib]
+-> output => hlib
+
+[dependencies]
+-> colors => newest
