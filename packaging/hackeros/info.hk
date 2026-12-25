@@ -2,12 +2,13 @@
 -> name    => isolator
 -> version => 0.6.0
 -> authors => HackerOS Team
--> license => see upstream
--> tags    => "hackeros"
+-> license => Apache-2.0
+-> tags    => "containers, package-manager, podman, hackeros"
 -> bins.isolator => "bin/isolator"
 
 [description]
--> summary => Isolator
+-> summary => Isolator — pakiety z innych dystrybucji w kontenerach
+-> long    => Menedżer pakietów oparty na Podmanie: instaluje pakiety z różnych dystrybucji w kontenerach i dodaje launchery na hoście.
 
 [specs]
 -> arch => x86_64
