@@ -29,6 +29,7 @@ mod snapshot
 mod docs
 mod init
 mod help
+mod browser
 
 fn contains_flag(args: [string], flag: string) -> bool is
     let n: int = array_len(args)
@@ -134,7 +135,7 @@ pub fn run() is
             isolated = config::load_config().default_isolated
         end
         let dry_run: bool = contains_flag(rest, "--dry-run")
-        install::handle_install(pos[0], isolated, dry_run)
+        if !install::handle_install(pos[0], isolated, dry_run) is exit(1) end
         return
     end
 
@@ -144,7 +145,7 @@ pub fn run() is
             writeln("usage: " + constants::app() + " remove <pkg>")
             exit(1)
         end
-        remove::handle_remove(pos[0], contains_flag(rest, "--force"), contains_flag(rest, "--dry-run"))
+        if !remove::handle_remove(pos[0], contains_flag(rest, "--force"), contains_flag(rest, "--dry-run")) is exit(1) end
         return
     end
 
@@ -214,6 +215,11 @@ pub fn run() is
             exit(1)
         end
         info::handle_info(pos[0])
+        return
+    end
+
+    if cmd == "tui" is
+        browser::run_browser()
         return
     end
 
