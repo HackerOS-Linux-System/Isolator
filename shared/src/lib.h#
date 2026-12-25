@@ -1,0 +1,8 @@
+using: 2027
+
+;; Code shared by every Isolator binary. Import it with `get [workspace::shared]`;
+;; the modules keep their own names (util::, hkfmt::, jsonlite::, hco::).
+mod util
+mod hkfmt
+mod jsonlite
+mod hco
