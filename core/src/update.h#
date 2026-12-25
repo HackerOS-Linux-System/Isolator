@@ -9,6 +9,7 @@ mod distros
 mod exec
 mod helpers
 mod types
+mod progress
 
 ;; distro_name_for_container maps a running container's name back to the
 ;; catalog distro key that produced it (handles both shared containers,
@@ -67,6 +68,7 @@ pub fn handle_update(dry_run: bool) is
     while i < n is
         let cont: string = conts[i]
         let distro_name: string = distro_name_for_container(cont)
+        progress::step(i + 1, n, "aktualizacja " + cont)
         if distro_name != "" is
             let mut ok: bool = false
             if container::ensure_container_running(cont) is
