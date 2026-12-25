@@ -1,14 +1,13 @@
 [package]
 -> name        => isolator-store
--> version     => 0.7.0
+-> version     => 0.8.0
 -> description => GTK4 storefront for Isolator — search, install and remove packages via the isolator CLI
 -> authors     => ["HackerOS Team <hackeros068@gmail.com>"]
 -> license     => Apache-2.0
 -> lang        => h#
 
 [edition]
--> edition   => 2026
--> toolchain => 0.9
+-> edition => 2027
 
 [layout]
 -> src   => src
