@@ -1,9 +1,11 @@
-use "std -> fs"       from "fs"
-use "std -> env"      from "env"
-use "std -> path"     from "path"
-use "std -> process"  from "process"
-use "std -> strings"  from "strings"
-use "std -> collections" from "col"
+using: 2027
+
+get [std::fs] from [*]
+get [std::env] from [*]
+get [std::path] from [*]
+get [std::process] from [*]
+get [std::strings] from [*]
+get [std::collections as col] from [*]
 
 mod package
 
@@ -259,5 +261,6 @@ pub fn run_command(args: [string]) -> string is
     if missing != "" is
         return "Failed to launch isolator: " + missing
     end
+    env_set("NO_COLOR", "1")
     return process::run_args("isolator", args)
 end
