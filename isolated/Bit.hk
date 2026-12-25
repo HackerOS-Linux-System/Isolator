@@ -21,3 +21,5 @@
 
 [dependencies]
 -> colors => newest
+-> progress-bar => newest
+-> tui => newest
