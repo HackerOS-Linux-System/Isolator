@@ -4,6 +4,7 @@ get [workspace::shared]
 
 mod log
 mod spec
+mod immutable
 
 ;; ---------------------------------------------------------------------------
 ;; Preconditions
@@ -115,8 +116,21 @@ pub fn run_build(spec0: spec::BuildSpec) -> string is
     ;; the native path or was copied out of an Isolator container fallback
     ;; — it's just a directory now.
     let post_err: string = run_post_bootstrap(spec0, rootfs)
+    if spec0.bootc is
+        let __m: (string, [string]) = mount_virtual_fs(rootfs)
+        if __m.0 != "" is return __m.0 end
+        let _r: string = write_resolv_conf(rootfs)
+        let bootc_err: string = immutable::install_bootc(spec0, rootfs)
+        unmount_virtual_fs(rootfs, __m.1)
+        if bootc_err != "" is return bootc_err end
+    end
     if post_err != "" is
         log::log_warn("Post-bootstrap steps reported errors: " + post_err)
+    end
+
+    if spec0.immutable is
+        let fin_err: string = immutable::finalize(spec0, rootfs)
+        if fin_err != "" is return fin_err end
     end
 
     return package_output(spec0, rootfs, out_abs)
@@ -201,11 +215,11 @@ fn run_post_bootstrap(spec0: spec::BuildSpec, rootfs: string) -> string is
     if embed_err != "" is
         log::log_warn("Could not embed isolator binary: " + embed_err)
     else is
-        log::log_done("isolator binary embedded at /usr/local/bin/isolator")
+        log::log_done("isolator binary embedded at /usr/bin/isolator")
     end
-    let hco_dst: string = util::path_join(rootfs, "usr/local/bin/hco")
+    let hco_dst: string = util::path_join(rootfs, "usr/bin/hco")
     if util::copy_file(hco::path(), hco_dst) && util::run_argv_status_visible("chmod", ["755", hco_dst]) == 0 is
-        log::log_done("hco binary embedded at /usr/local/bin/hco")
+        log::log_done("hco binary embedded at /usr/bin/hco")
     else is
         log::log_warn("Could not embed the hco binary")
     end
@@ -367,7 +381,7 @@ fn arch_chroot_install(rootfs: string, packages: [string]) -> string is
         if rc != 0 is return "chroot pacman install failed" end
         return ""
     end
-    let rc: int = util::run_argv_status_visible("arch-chroot", [rootfs, "pacman", "-S", "--noconfirm", util::string_join(packages, " ")])
+    let rc: int = util::run_argv_status_visible("arch-chroot", array_concat([rootfs, "pacman", "-S", "--noconfirm"], packages))
     if rc != 0 is return "arch-chroot pacman install failed" end
     return ""
 end
@@ -390,8 +404,8 @@ end
 fn embed_isolator(rootfs: string) -> string is
     let src: string = util::which("isolator")
     if src == "" is return "isolator not found on PATH" end
-    let dest: string = util::path_join(rootfs, "usr/local/bin/isolator")
-    if !util::dir_create_all(util::path_join(rootfs, "usr/local/bin")) is return "failed to create usr/local/bin" end
+    let dest: string = util::path_join(rootfs, "usr/bin/isolator")
+    if !util::dir_create_all(util::path_join(rootfs, "usr/bin")) is return "failed to create usr/bin" end
     if !util::copy_file(src, dest) is return "failed to copy isolator binary" end
     util::run_capture("chmod 755 " + util::shell_quote(dest))
     return ""
@@ -416,7 +430,7 @@ fn write_first_boot_unit(rootfs: string) -> string is
         "Wants=network-online.target\n\n" +
         "[Service]\n" +
         "Type=oneshot\n" +
-        "ExecStart=/usr/local/bin/isolator init\n" +
+        "ExecStart=/usr/bin/isolator init\n" +
         "ExecStartPost=/usr/bin/touch /etc/isolator-first-boot-done\n" +
         "RemainAfterExit=yes\n\n" +
         "[Install]\n" +
@@ -442,10 +456,26 @@ end
 ;; ---------------------------------------------------------------------------
 
 fn package_output(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
+    if spec0.output_format == "oci" is return package_oci(spec0, rootfs, out_abs) end
     if spec0.output_format == "rootfs" is return package_rootfs_fallback(spec0, rootfs, out_abs) end
     if spec0.output_format == "iso"    is return package_iso(spec0, rootfs, out_abs) end
     if spec0.output_format == "qcow2"  is return package_qcow2(spec0, rootfs, out_abs) end
     return "unknown output format \"" + spec0.output_format + "\""
+end
+
+;; rootfs.tar + Containerfile: `podman build <out>` daje obraz, który rozumie bootc.
+fn package_oci(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
+    let tar_path: string = util::path_join(out_abs, "rootfs.tar")
+    log::log_step("Packaging OCI build context: " + out_abs)
+    if util::run_argv_status_visible("tar", ["-C", rootfs, "--numeric-owner", "--xattrs", "--xattrs-include=*", "-cf", tar_path, "."]) != 0 is
+        return "tar packaging failed"
+    end
+    let mut cf: string = "FROM scratch\nADD rootfs.tar /\n"
+    if spec0.bootc is cf = cf + "LABEL containers.bootc=1\nSTOPSIGNAL SIGRTMIN+3\n" end
+    cf = cf + "LABEL org.opencontainers.image.title=\"" + spec0.name + "\"\nCMD [\"/sbin/init\"]\n"
+    file_write(util::path_join(out_abs, "Containerfile"), cf)
+    log::log_done("Wrote " + tar_path + " and Containerfile")
+    return write_checksum_file(tar_path)
 end
 
 fn package_iso(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
