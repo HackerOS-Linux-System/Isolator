@@ -15,7 +15,7 @@ mod log
 let USAGE_TEXT: string =
     "builder — Isolator's distro/image builder (separate tool, requires isolator on PATH)\n\n" +
     "Usage:\n" +
-    "  builder build <spec.hk> [--format rootfs|iso|qcow2] [--out DIR]\n" +
+    "  builder build <spec.hk> [--format rootfs|oci|iso|qcow2] [--out DIR]\n" +
     "  builder help\n\n" +
     "A spec file describes a minimal base image (kernel + hco + isolator —\n" +
     "everything else is meant to be installed afterward as Isolator-managed\n" +
@@ -29,6 +29,11 @@ let USAGE_TEXT: string =
     "  [packages]\n" +
     "  -> curl\n" +
     "  -> vim\n\n" +
+    "  [system]              (immutable image)\n" +
+    "  -> immutable => true\n" +
+    "  -> bootc     => true\n" +
+    "  -> layout    => hackeros\n" +
+    "  -> package_manager => none\n\n" +
     "  [output]\n" +
     "  -> format => rootfs\n" +
     "  -> path   => ./build-output\n\n" +
