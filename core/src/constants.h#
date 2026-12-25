@@ -1,0 +1,26 @@
+using: 2027
+
+pub let VERSION:        string = "0.8"
+pub let REPO_URL:       string = "https://raw.githubusercontent.com/HackerOS-Linux-System/Isolator/main/repo/package-list.json"
+pub let INSTALLED_FILE: string = "installed.hk"
+pub let REPO_FILE:      string = "package-list.json"
+;; cacheMaxAge = 24 * time.Hour, expressed in milliseconds for use with time_ms()
+pub let CACHE_MAX_AGE_MS: int = 24 * 60 * 60 * 1000
+
+;; "isolator" or "isolated": the same code serves both programs.
+pub fn app() -> string is
+    if env_get("ISOLATOR_APP") == "isolated" is return "isolated" end
+    return "isolator"
+end
+
+pub fn always_isolated() -> bool is
+    return app() == "isolated"
+end
+
+pub fn config_dir() -> string is
+    return ".config/" + app()
+end
+
+pub fn homes_dir() -> string is
+    return "." + app() + "/homes"
+end
