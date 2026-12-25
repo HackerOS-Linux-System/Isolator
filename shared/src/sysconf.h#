@@ -1,0 +1,39 @@
+using: 2027
+
+;; Konfiguracja systemu niemodyfikowalnego: /config.json.
+;; Zapisuje ją builder (właściciel root, tryb 0444). Celowo nie ma zmiennej
+;; środowiskowej ani flagi wskazującej inny plik: użytkownik nie może obejść
+;; tej polityki. Brak pliku = zwykły system i dotychczasowe zachowanie.
+
+mod jsonlite
+
+pub let SYSTEM_CONFIG: string = "/config.json"
+
+pub fn present() -> bool is
+    return file_exists(SYSTEM_CONFIG)
+end
+
+fn section(name: string) -> jsonlite::JVal is
+    if !present() is return jsonlite::jl_null() end
+    let root: jsonlite::JVal = jsonlite::jl_parse(file_read(SYSTEM_CONFIG))
+    return jsonlite::jl_get(root, name)
+end
+
+;; Katalog magazynu kontenerów ("" = domyślny).
+pub fn store_dir() -> string is
+    let s: string = jsonlite::jl_get_str(section("isolator"), "store")
+    if string_starts_with(s, "/") is return s end
+    return ""
+end
+
+pub fn uses_bootc() -> bool is
+    return jsonlite::jl_get_bool(section("system"), "bootc")
+end
+
+;; Wartość narzucona przez system: "true", "false" albo "" (nie narzucona).
+pub fn policy(key: string) -> string is
+    let v: jsonlite::JVal = jsonlite::jl_get(section("policy"), key)
+    if v.kind != "bool" is return "" end
+    if v.bool_val is return "true" end
+    return "false"
+end
