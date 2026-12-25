@@ -1,0 +1,76 @@
+using: 2027
+
+;; The one place that knows how to call HackerOS Containers (`hco`).
+;;
+;; hco needs root (mounts, namespaces), so for a regular user every call goes
+;; through sudo (in a terminal) or pkexec (from a desktop launcher). Each user
+;; gets a separate store, so nobody's `autoremove` can see another's containers.
+
+mod util
+
+extern static [c] is
+    fn system(cmd: string) -> int
+end
+
+pub fn bin() -> string is
+    let v: string = env_get("ISOLATOR_HCO")
+    if v != "" is return v end
+    return "hco"
+end
+
+pub fn path() -> string is
+    return util::which(bin())
+end
+
+pub fn available() -> bool is
+    return path() != ""
+end
+
+pub fn store_root() -> string is
+    return "/var/lib/isolator/users/" + to_string(util::current_uid())
+end
+
+;; The command words that precede hco's own arguments.
+pub fn prefix() -> [string] is
+    let mut p: string = path()
+    if p == "" is p = bin() end
+    let mut out: [string] = []
+    if util::current_uid() != 0 is
+        if system("test -t 0") != 0 && util::which("pkexec") != "" is
+            out = array_push(out, "pkexec")
+        else is
+            out = array_push(out, "sudo")
+        end
+    end
+    out = array_push(out, p)
+    out = array_push(out, "--root")
+    out = array_push(out, store_root())
+    return out
+end
+
+fn words(args: [string], plain: bool) -> [string] is
+    let mut all: [string] = prefix()
+    if plain is all = array_push(all, "--no-color") end
+    return array_concat(all, args)
+end
+
+;; A shell command line running `hco <args>` with uncoloured output.
+pub fn command_line(args: [string]) -> string is
+    return util::quote_argv(words(args, true))
+end
+
+;; (exit code, combined output)
+pub fn run(args: [string]) -> (int, string) is
+    return util::run_capture(command_line(args))
+end
+
+;; Runs hco on this terminal.
+pub fn run_visible(args: [string]) -> bool is
+    let code: int = system(util::quote_argv(words(args, false)))
+    return code == 0
+end
+
+;; Writes the command's stdout to `dest`, a file owned by the calling user.
+pub fn run_to_file(args: [string], dest: string) -> bool is
+    return system(command_line(args) + " > " + util::shell_quote(dest)) == 0
+end
