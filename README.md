@@ -1,7 +1,24 @@
 # Isolator
-Podman-based package manager: installs packages from any supported distro
+Package manager built on [HackerOS Containers](https://github.com/HackerOS-Linux-System/HackerOS-Containers) (`hco`): installs packages from any supported distro
 into isolated (or shared) containers, wires up GUI/GPU/audio access
 production-style, and drops a thin wrapper + `.desktop` launcher on the host.
+
+## Requirements and building
+- `hco` on `PATH`, built from a HackerOS Containers release that has `commit`,
+  `ps --format json`, `--device` and `--shm-size`.
+- H# 1.1+ and `bit`; run `bit build` in the repository root.
+
+Layout: `shared/` (util, .hk, JSON, the `hco` wrapper), `core/` (all of
+Isolator), `source-code/` and `isolated/` (entry points), `daemon/`,
+`builder/`, `store/`. Members share code through `get [workspace::...]`.
+
+`hco` needs root. For a regular user Isolator calls it through `sudo` in a
+terminal and `pkexec` from a desktop launcher, so expect a password prompt.
+Each user has a separate store in `/var/lib/isolator/users/<uid>`.
+`ISOLATOR_HCO` overrides the `hco` binary.
+
+Containers created earlier with Podman are not migrated; reinstall the
+packages.
 
 ## Commands
 - `isolator init` — first-run setup: config file, PATH check, GPU/audio/X11/Wayland detection report
@@ -18,11 +35,11 @@ production-style, and drops a thin wrapper + `.desktop` launcher on the host.
 - `isolator refresh` — force re-download of the repository list
 - `isolator upgrade` — full system upgrade (host + containers)
 - `isolator autoremove` — remove orphaned containers with no packages left
-- `isolator clean` — prune dangling Podman images/build cache
+- `isolator clean` — prune unreferenced image data
 - `isolator snapshot <container>` / `isolator rollback <container>` / `isolator snapshots` — commit-based rollback points
 
 ## Config
-`~/.config/isolator/config.json`, created automatically by `isolator init`:
+`~/.config/isolator/config.hk`, created automatically by `isolator init`:
 
 ```json
 {
@@ -42,7 +59,7 @@ production-style, and drops a thin wrapper + `.desktop` launcher on the host.
 
 - `gpu_mode`: `auto` | `nvidia` | `amd` | `intel` | `none`
 - `audio_backend`: `auto` | `pipewire` | `pulseaudio` | `alsa` | `none`
-- `allow_desktop_environments`: opt-in flag needed before a `type: "de"` package gets `--systemd=always` + cgroup access (full desktop environments need this; regular GUI apps don't)
+- `allow_desktop_environments`: currently no effect; `hco` cannot run systemd inside a container
 - `require_checksum`: if true, `isolator refresh`/`install` hard-fail when the repo's `.sha256` sidecar is missing, instead of just warning
 
 ## Graphics/GPU/audio handling
@@ -52,8 +69,8 @@ the host:
   nlist`/`nmerge`) instead of a blanket `xhost +`
 - Wayland, mounting only the specific compositor socket
 - PipeWire → PulseAudio → ALSA, in that priority order
-- GPU: Intel/AMD via `/dev/dri`; NVIDIA via CDI (`nvidia-container-toolkit`)
-  when configured, else a manual device-node fallback
+- GPU: Intel/AMD via `/dev/dri`; NVIDIA device nodes only (the driver libraries must be installed in the
+  container)
 - D-Bus session bus (+ read-only system bus for notifications/UDisks)
 - Fonts, GTK/Qt theme env vars, icon theme, and a persisted `dconf` directory
   so apps look and feel native and remember their settings
@@ -81,28 +98,22 @@ Every catalog entry has a `type`:
 - `cli` — a command-line tool. Gets a `~/.local/bin` wrapper, no GUI mounts.
 - `gui` — a single graphical application. Gets a wrapper + `.desktop`
   launcher + X11/Wayland/audio/GPU/theme mounts (see below).
-- `de` — a full desktop environment. Gets everything `gui` gets, plus
-  (opt-in via `allow_desktop_environments`) `--systemd=always` and cgroup
-  access. No wrapper — there's no single binary to run; `isolator exec
-  <name> -- bash` to get inside it.
-- `system` — a systemd-managed background service/daemon (init systems,
-  bootloaders, display managers, database/web servers, etc). Gets
-  `--systemd=always` + cgroup access (opt-in via `allow_system_containers`
-  in config.hk — a separate flag from `de`'s, since you may want one
-  without the other) but **none** of the GUI/audio/GPU/theme mounts. No
-  wrapper; `isolator exec <name> -- systemctl status` to check on it.
+- `de` — a full desktop environment. Gets everything `gui` gets; no wrapper.
+  Services that need systemd are **not** started (`hco` limitation).
+- `system` — a background service or daemon. No GUI mounts and no wrapper;
+  it installs, but is **not** started by systemd inside the container.
 - `lib` — a development library (C/C++ headers, `.so`/`.a`, `pkg-config`
   files — e.g. `libssl-dev`, `openssl-devel`, `boost`). No wrapper, no GUI
   mounts. `isolator info <lib>` shows every other cataloged package that
   actually depends on it (same-distro reverse lookup); `install`/`remove`
   recognize these as first-class dependencies rather than opaque strings —
-  see `src/deps.go`.
+  see `core/src/deps.h#`.
 
 ## Supported distros
 `debian`, `fedora`, `archlinux`, `opensuse`, `ubuntu`, `slackware`, `blackarch`
 
 - **blackarch** — official `blackarchlinux/blackarch:latest` image, pacman-based
-  (reuses the Arch adapter 1:1). Needs `--security-opt seccomp=unconfined`,
+  (reuses the Arch adapter 1:1). Needs `--seccomp unconfined`,
   which Isolator adds automatically for this distro. ~360 real BlackArch
   tool packages are in the catalog (recon, exploitation, cracking, forensics,
   reverse engineering, C2 frameworks, cloud/IaC security scanners, and more).
@@ -125,72 +136,15 @@ main constraint that shapes how new packages get added — favor giving each
 new tool a home under whichever distro doesn't have it yet, over listing it
 five times.
 
-## isolated (separate tool)
-`isolated/` is a fifth standalone piece — a variant of the main `isolator`
-CLI (own Go module, own source tree) with one behavioral difference:
-**every** install always goes into its own dedicated container and home
-directory. There's no `--isolated` flag on this tool because there's
-nothing to toggle — that's its only mode. Uses its own state directories
-(`~/.config/isolated/`, `~/.isolated/homes/`) and a distinct
-`isolated-<distro>-<pkg>` container-naming prefix, so it can never collide
-with `isolator --isolated`'s own containers if you have both installed.
-Same catalog, same `.hk` config format, same every other command. Full
-details in `isolated/README.md`.
-
-```
-cd isolated && go build -o isolated .
-./isolated install steam
-```
-
-## Store (separate tool)
-`store/` is a small GTK4 + libadwaita graphical front end for `isolator`,
-written in **Vala** with **Meson** — a sixth standalone piece, its own
-build system, following the same "zero container-management logic of its
-own" rule as `builder`/`daemon`/`isolated`: it reads Isolator's own cached
-catalog (`package-list.json`) and state (`installed.hk`) directly, and
-calls the real `isolator install`/`remove`/`refresh` for every action.
-Full details, including exactly what has and hasn't been verified, in
-`store/README.md`.
-
-```
-cd store
-meson setup build
-ninja -C build
-./build/isolator-store
-```
+## Other tools
+- `isolated` — Isolator where every package gets its own container and home.
+- `store/` — GTK front end that calls the `isolator` command.
+- `daemon/` — scheduled `update` / `autoremove` / `clean` / `snapshot`. It
+  runs as root and so only manages root's containers.
+- `builder/` — builds base images from a `.hk` spec; needs `isolator` and `hco`.
 
 ## Documentation
-`isolator docs` opens the online documentation
-(https://hackeros-linux-system.github.io/HackerOS-Website/tools-docs/isolator.html)
-in your default browser.
-
-## Daemon (separate tool)
-`daemon/` is a third standalone tool — its own Go module, own source tree.
-It requires `isolator` on `PATH` and has no container-management logic of
-its own: it's a scheduler that calls `isolator update` /`autoremove`
-/`clean`/`snapshot --all` on configurable intervals, unattended (e.g. as a
-systemd service), plus a tiny Unix-socket status/trigger API. Full details
-in `daemon/README.md`.
-
-```
-cd daemon && go build -o isolator-daemon .
-./isolator-daemon run daemon.hk
-```
-
-## Builder (separate tool)
-`builder/` is a standalone tool — its own Go module, own source tree,
-**not** part of `source-code/`. It requires `isolator` (and `podman`) on
-`PATH`. It builds minimal base images (kernel + Podman + Isolator itself —
-everything else installs afterward as Isolator-managed containers) from a
-declarative `.hk` spec, optionally paired with a live-build-inspired
-companion directory (`package-lists/`, `hooks/`, `includes.chroot/`). Full
-details, including its honestly-documented experimental/partial parts, are
-in `builder/README.md`.
-
-```
-cd builder && go build -o builder .
-./builder build myimage.hk
-```
+`isolator docs` opens the online documentation.
 
 ## Development environments (`isolator <file.hk>`)
 Beyond installing individual packages, Isolator can activate a whole
@@ -225,7 +179,7 @@ that activates instantly and drops you into `[shell]` with `[env]` exported.
 ## The .hk format
 Every local Isolator config/state file (`config.hk`, `installed.hk`,
 `snapshots.hk`, environment files) uses **`.hk`** instead of JSON/YAML — a
-small, from-scratch-implemented format (parser + serializer in `src/hk.go`,
+small, from-scratch-implemented format (parser + serializer in `shared/src/hkfmt.h#`,
 spec: https://hackeros-linux-system.github.io/HackerOS-Website/tools-docs/hk.html).
 Sections in `[brackets]`, dash-depth nesting (`->`, `-->`, `--->`), dotted-key
 shorthand, `! comments`, and `${section.key}` / `${env:VAR}` interpolation
