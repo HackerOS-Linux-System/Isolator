@@ -186,3 +186,53 @@ shorthand, `! comments`, and `${section.key}` / `${env:VAR}` interpolation
 with cycle detection are all supported. The repository's own
 `package-list.json` stays JSON, since it's a plain HTTP-distributed
 interchange format rather than local Isolator state.
+
+## TUI
+
+`isolator tui` otwiera przeglądarkę katalogu: pisanie filtruje, strzałki i
+PgUp/PgDn przewijają, Tab przełącza na zainstalowane, Enter instaluje lub
+usuwa (z potwierdzeniem), Esc czyści filtr / wychodzi.
+
+## ipm
+
+`wrappers/ipm` to interfejs w stylu apt (`ipm i fzf htop`, `ipm rm fzf`,
+`ipm search`, `ipm upgrade`). Wymaga `wren` (wren-console):
+`install -m755 wrappers/ipm /usr/bin/ipm`.
+
+## Obrazy niemodyfikowalne (isolator-builder)
+
+```
+[system]
+-> immutable       => true
+-> bootc           => true        ! debian/ubuntu; bootc budowany ze źródeł
+-> layout          => hackeros    ! albo standard
+-> package_manager => none        ! usuwa apt/dpkg/pacman z obrazu
+
+[policy]
+-> require_checksum        => true
+-> allow_system_containers => false
+
+[output]
+-> format => oci                  ! rootfs.tar + Containerfile
+```
+
+W gotowym systemie widać `/home`, `/temp`, `/packages`, `/state` i
+`/config.json` (root, 0444). Katalogi wymagane przez Linuksa (`/usr`, `/etc`,
+`/proc`, `/dev`, ...) nadal istnieją:
+
+- `bootc => true`: `/usr`, `/etc`, `/var` muszą być prawdziwe (wymóg ostree);
+  dane są w `/var`, a `/state` to widok na system.
+- `bootc => false`: system jest fizycznie w `/state`, a w `/` zostają
+  dowiązania.
+
+`/config.json` ustawia magazyn kontenerów (`/packages`) i politykę, której
+`config.hk` użytkownika nie nadpisze. `isolator upgrade` używa wtedy
+`bootc upgrade`.
+
+Skrypty etapu budowy są w `builder/scripts/`; po ich zmianie uruchom
+`python3 builder/scripts/gen.py`.
+
+## Katalog pakietów
+
+`tools/add_packages.py` dopisuje pakiety z indeksów Ubuntu i odświeża
+`repo/package-list.json.sha256`.
