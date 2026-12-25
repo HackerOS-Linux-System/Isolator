@@ -7,6 +7,7 @@ using: 2027
 ;; gets a separate store, so nobody's `autoremove` can see another's containers.
 
 mod util
+mod sysconf
 
 extern static [c] is
     fn system(cmd: string) -> int
@@ -27,7 +28,9 @@ pub fn available() -> bool is
 end
 
 pub fn store_root() -> string is
-    return "/var/lib/isolator/users/" + to_string(util::current_uid())
+    let mut base: string = sysconf::store_dir()
+    if base == "" is base = "/var/lib/isolator" end
+    return base + "/users/" + to_string(util::current_uid())
 end
 
 ;; The command words that precede hco's own arguments.
