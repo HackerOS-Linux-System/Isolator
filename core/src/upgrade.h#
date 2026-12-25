@@ -7,6 +7,28 @@ mod update
 mod helpers
 
 pub fn handle_upgrade(dry_run: bool) is
+    ;; Obraz niemodyfikowalny bez bootc: bazy nie da się aktualizować w miejscu.
+    if sysconf::present() && !sysconf::uses_bootc() is
+        helpers::print_info("Immutable system without bootc: the base is updated by installing a new image")
+        update::handle_update(dry_run)
+        return
+    end
+    ;; System niemodyfikowalny: bazę aktualizuje bootc (nowy obraz, aktywny
+    ;; po restarcie), a pakiety — Isolator w kontenerach.
+    if sysconf::uses_bootc() is
+        if dry_run is
+            helpers::print_info("[dry-run] Would run: sudo bootc upgrade")
+            update::handle_update(true)
+            return
+        end
+        if !exec::exec_command("sudo", ["bootc", "upgrade"]) is
+            helpers::print_error("bootc upgrade failed")
+            return
+        end
+        update::handle_update(false)
+        helpers::print_success("Upgrade complete (reboot to activate the new system image)")
+        return
+    end
     if dry_run is
         helpers::print_info("[dry-run] Would run full system upgrade:")
         if util::path_exists("/usr/bin/apt") is
