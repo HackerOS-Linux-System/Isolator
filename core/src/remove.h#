@@ -50,11 +50,11 @@ fn find_dependents(pkg: string, cont: string, installed: [types::InstalledPackag
     return dependents
 end
 
-pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
+pub fn handle_remove(pkg: string, force: bool, dry_run: bool) -> bool is
     let name_err: string = security::validate_package_name(pkg)
     if name_err != "" is
         helpers::print_error(name_err)
-        return
+        return false
     end
 
     let installed: [types::InstalledPackage] = helpers_state::load_installed()
@@ -63,10 +63,10 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
     let ip: types::InstalledPackage = __dstr111.1
     if !ok is
         helpers::print_error("Package '" + pkg + "' is not installed")
-        return
+        return false
     end
 
-    if !repo::load_repo(false) is return end
+    if !repo::load_repo(false) is return false end
 
     let repo_packages: [types::PackageInfo] = repo::read_repo_packages()
     let __dstr112: (bool, types::PackageInfo) = find_package(repo_packages, pkg)
@@ -82,7 +82,7 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
             helpers::print_warn("'" + pkg + "' is a dependency of: " + util::string_join(dependents, ", ") + " (sharing container '" + ip.cont + "')")
             if !force is
                 helpers::print_error("Refusing to remove — pass --force to remove anyway and risk breaking those packages")
-                return
+                return false
             end
             helpers::print_warn("--force given, proceeding anyway")
         end
@@ -105,14 +105,14 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
             writeln("  - remove isolated home dir: " + util::path_join(util::path_join(env_get("HOME"), constants::homes_dir()), pkg))
         end
         helpers::print_info("[dry-run] No changes made")
-        return
+        return true
     end
 
     helpers::print_info("Removing " + colors::bold(pkg) + " from container '" + ip.cont + "'")
 
     if !wrapper::remove_wrapper(pkg) is
         helpers::print_error("Failed to remove wrapper script")
-        return
+        return false
     end
     gui::remove_desktop_entry(pkg)
     if ip.kind == "system" is
@@ -130,7 +130,7 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
         let d2: distros::Distro = __dstr115.1
         if !dok2 is
             helpers::print_error("Unknown distro: " + ip.distro)
-            return
+            return false
         end
         let mut packages_to_remove: [string] = [pkg]
         if array_len(info.libs) > 0 is
@@ -140,7 +140,7 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
         let remove_cmd: string = distros::adapter_remove(ip.distro) + " " + util::string_join(packages_to_remove, " ")
         if !exec::exec_in_container_with_spinner(ip.cont, remove_cmd, "Removing " + pkg + " from container...", true) is
             helpers::print_error("Package removal in container failed")
-            return
+            return false
         end
     end
 
@@ -148,7 +148,7 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
         helpers::print_step("Removing isolated container '" + ip.cont + "'...")
         if !hco::run_visible(["rm", "--force", ip.cont]) is
             helpers::print_error("Failed to remove isolated container")
-            return
+            return false
         end
         let isolated_home: string = util::path_join(util::path_join(env_get("HOME"), constants::homes_dir()), pkg)
         if !util::dir_remove_all(isolated_home) is
@@ -159,9 +159,10 @@ pub fn handle_remove(pkg: string, force: bool, dry_run: bool) is
     let updated_installed: [types::InstalledPackage] = helpers_state::remove_installed(installed, pkg)
     if !helpers_state::save_installed(updated_installed) is
         helpers::print_error("Failed to save installed info")
-        return
+        return false
     end
     helpers::print_success("'" + pkg + "' removed")
+    return true
 end
 
 fn find_package(repo_packages: [types::PackageInfo], name: string) -> (bool, types::PackageInfo) is
