@@ -170,6 +170,18 @@ end
 ;; load_config reads config.hk, creating it with defaults if missing or
 ;; unreadable. It never fails the caller — worst case it returns defaults.
 pub fn load_config() -> Config is
+    let mut cfg: Config = load_user_config()
+    ;; polityka z /config.json ma pierwszeństwo przed config.hk użytkownika
+    let cs: string = sysconf::policy("require_checksum")
+    if cs != "" is cfg.require_checksum = cs == "true" end
+    let de: string = sysconf::policy("allow_desktop_environments")
+    if de != "" is cfg.allow_desktop_environments = de == "true" end
+    let sc: string = sysconf::policy("allow_system_containers")
+    if sc != "" is cfg.allow_system_containers = sc == "true" end
+    return cfg
+end
+
+fn load_user_config() -> Config is
     let mut cfg: Config = default_config()
     if !helpers::ensure_config_dir() is return cfg end
     let path: string = config_file_path()
