@@ -1,4 +1,7 @@
-mod util
+using: 2027
+
+get [workspace::shared]
+
 mod log
 mod config
 
@@ -8,12 +11,12 @@ pub struct TaskRun is
 end
 
 pub struct Scheduler is
-    pub cfg:      DaemonConfig
-    pub logger:   Logger
+    pub cfg:      config::DaemonConfig
+    pub logger:   log::Logger
     pub last_run: [TaskRun]
 end
 
-pub fn new_scheduler(cfg: DaemonConfig, logger: Logger) -> Scheduler is
+pub fn new_scheduler(cfg: config::DaemonConfig, logger: log::Logger) -> Scheduler is
     return Scheduler { cfg: cfg, logger: logger, last_run: [] }
 end
 
