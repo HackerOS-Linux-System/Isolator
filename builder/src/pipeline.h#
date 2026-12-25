@@ -1,4 +1,7 @@
-mod util
+using: 2027
+
+get [workspace::shared]
+
 mod log
 mod spec
 
@@ -18,8 +21,8 @@ pub fn check_dependencies() -> string is
     if util::which("isolator") == "" is
         return "isolator not found on PATH — Builder requires an Isolator install (https://github.com/HackerOS-Linux-System/Isolator)"
     end
-    if util::which("podman") == "" is
-        return "podman not found on PATH — required by both Isolator and Builder's container-backed bootstrap fallback"
+    if !hco::available() is
+        return "hco (HackerOS Containers) not found on PATH — required by both Isolator and Builder's container-backed bootstrap fallback"
     end
     return ""
 end
@@ -27,15 +30,6 @@ end
 fn bootstrap_tool_for(base: string) -> string is
     if base == "debian" || base == "ubuntu" is return "debootstrap" end
     if base == "archlinux" is return "pacstrap" end
-    return ""
-end
-
-;; bootstrap_helper_package is the Isolator catalog package that provides
-;; bootstrap_tool_for(base) when it isn't natively on the host — used for
-;; the container fallback path.
-fn bootstrap_helper_package(base: string) -> string is
-    if base == "debian" || base == "ubuntu" is return "debootstrap" end
-    if base == "archlinux" is return "arch-install-scripts" end
     return ""
 end
 
@@ -54,10 +48,10 @@ end
 ;;  2. Fallback: the host doesn't have it (e.g. building a Debian-based
 ;;     image from a Fedora host, or building an Arch-based image from
 ;;     anywhere but Arch — pacstrap only works using the *host's* pacman).
-;;     Builder shells out to `isolator install <helper>` to get it into an
-;;     Isolator-managed container, and the bootstrap step runs inside that
-;;     container via `isolator exec`, with its output copied back out via
-;;     `podman cp`. Once copied out, the result is a completely ordinary
+;;     Builder shells out to `hco run` to get it into an
+;;     temporary hco container, and the bootstrap step runs inside that
+;;     container via `hco exec`, with its output copied back out via
+;;     `hco exec ... tar`. Once copied out, the result is a completely ordinary
 ;;     directory on the host — every step after bootstrapping (chroot
 ;;     package install, hooks, includes, packaging) is identical
 ;;     regardless of which path produced it.
@@ -70,19 +64,33 @@ pub fn ensure_bootstrap_tool(base: string) -> BootstrapToolResult is
         return BootstrapToolResult { native: true, tool: tool, err: "" }
     end
 
-    let helper: string = bootstrap_helper_package(base)
-    log::log_step("'" + tool + "' not found on this host — falling back to an Isolator container (installing '" + helper + "')")
-    if util::run_argv_status_visible("isolator", ["install", helper]) != 0 is
-        return BootstrapToolResult { native: false, tool: "", err: "failed to install '" + helper + "' via isolator — install '" + tool + "' manually and retry, or run Builder on a host that already has it" }
+    log::log_step("'" + tool + "' not found on this host — bootstrapping inside a temporary hco container")
+    let name: string = "isolator-builder-" + to_string(proc_id())
+    let image: string = if base == "archlinux" then "archlinux:latest" else "debian:stable" end
+    if !hco::run_visible(["run", "-d", "--privileged", "--network", "host", "--name", name, "--entrypoint", "/bin/sh", image, "-c", "while true; do sleep 1000; done"]) is
+        return BootstrapToolResult { native: false, tool: "", err: "failed to start a " + image + " container — install '" + tool + "' on this host and retry" }
     end
-    return BootstrapToolResult { native: false, tool: helper, err: "" }
+    if base != "archlinux" && !hco::run_visible(["exec", name, "sh", "-c", "apt-get update && apt-get install -y debootstrap"]) is
+        hco::run_visible(["rm", "-f", name])
+        return BootstrapToolResult { native: false, tool: "", err: "failed to install debootstrap inside the temporary container" }
+    end
+    return BootstrapToolResult { native: false, tool: name, err: "" }
+end
+
+;; Streams /tmp/builder-rootfs out of the bootstrap container into `rootfs`.
+fn copy_rootfs_out(container: string, rootfs: string) -> bool is
+    let tmp: string = rootfs + ".tar"
+    let ok: bool = hco::run_to_file(["exec", container, "tar", "-C", "/tmp/builder-rootfs", "-cf", "-", "."], tmp) &&
+        util::run_argv_status_visible("tar", ["-C", rootfs, "--numeric-owner", "-xpf", tmp]) == 0
+    if file_exists(tmp) is file_delete(tmp) end
+    return ok
 end
 
 ;; ---------------------------------------------------------------------------
 ;; Pipeline
 ;; ---------------------------------------------------------------------------
 
-pub fn run_build(spec0: BuildSpec) -> string is
+pub fn run_build(spec0: spec::BuildSpec) -> string is
     log::banner()
 
     let dep_err: string = check_dependencies()
@@ -97,8 +105,9 @@ pub fn run_build(spec0: BuildSpec) -> string is
         return "creating output dir: failed to create " + rootfs
     end
 
-    log::log_step("Bootstrapping " + spec0.base + " into " + rootfs + " (" + bool_label(bt.native, "native", "via isolator container") + ")")
+    log::log_step("Bootstrapping " + spec0.base + " into " + rootfs + " (" + bool_label(bt.native, "native", "via temporary hco container") + ")")
     let bootstrap_err: string = run_bootstrap(spec0, bt.tool, bt.native, rootfs)
+    if !bt.native is hco::run_visible(["rm", "-f", bt.tool]) end
     if bootstrap_err != "" is return "bootstrap failed: " + bootstrap_err end
     log::log_done("Base system bootstrapped")
 
@@ -122,7 +131,7 @@ end
 ;; weren't part of the initial pacstrap call. Returns the first error
 ;; encountered (if any) — later steps still run even after one fails,
 ;; matching the Go original's "note first error, keep going" behaviour.
-fn run_post_bootstrap(spec0: BuildSpec, rootfs: string) -> string is
+fn run_post_bootstrap(spec0: spec::BuildSpec, rootfs: string) -> string is
     let mut first_err: string = ""
 
     if spec0.base != "archlinux" is
@@ -137,7 +146,7 @@ fn run_post_bootstrap(spec0: BuildSpec, rootfs: string) -> string is
         let resolv_err: string = write_resolv_conf(rootfs)
         if resolv_err != "" && first_err == "" is first_err = "writing resolv.conf: " + resolv_err end
 
-        let mut all_packages: [string] = [spec0.kernel_package, "podman", "ca-certificates"]
+        let mut all_packages: [string] = [spec0.kernel_package, "iproute2", "iptables", "ca-certificates"]
         all_packages = array_concat(all_packages, spec0.packages)
         log::log_step("Installing " + to_string(array_len(all_packages)) + " package(s) into the chroot: " + util::string_join(all_packages, ", "))
         let install_err: string = chroot_apt_install(spec0, rootfs, all_packages)
@@ -194,6 +203,12 @@ fn run_post_bootstrap(spec0: BuildSpec, rootfs: string) -> string is
     else is
         log::log_done("isolator binary embedded at /usr/local/bin/isolator")
     end
+    let hco_dst: string = util::path_join(rootfs, "usr/local/bin/hco")
+    if util::copy_file(hco::path(), hco_dst) && util::run_argv_status_visible("chmod", ["755", hco_dst]) == 0 is
+        log::log_done("hco binary embedded at /usr/local/bin/hco")
+    else is
+        log::log_warn("Could not embed the hco binary")
+    end
 
     let hostname_err: string = write_hostname(rootfs, spec0.hostname)
     if hostname_err != "" is log::log_warn("Could not write /etc/hostname: " + hostname_err) end
@@ -213,14 +228,14 @@ end
 ;; Bootstrap
 ;; ---------------------------------------------------------------------------
 
-fn run_bootstrap(spec0: BuildSpec, container_pkg: string, native: bool, rootfs: string) -> string is
+fn run_bootstrap(spec0: spec::BuildSpec, container_pkg: string, native: bool, rootfs: string) -> string is
     if spec0.base == "archlinux" is
         return run_pacstrap_bootstrap(spec0, container_pkg, native, rootfs)
     end
     return run_debootstrap_bootstrap(spec0, container_pkg, native, rootfs)
 end
 
-fn run_debootstrap_bootstrap(spec0: BuildSpec, container_pkg: string, native: bool, rootfs: string) -> string is
+fn run_debootstrap_bootstrap(spec0: spec::BuildSpec, container_pkg: string, native: bool, rootfs: string) -> string is
     if native is
         let args: [string] = ["--variant=minbase", "--arch=amd64", spec0.suite, rootfs, spec0.mirror]
         if util::run_argv_status_visible("debootstrap", args) != 0 is return "debootstrap failed" end
@@ -231,17 +246,17 @@ fn run_debootstrap_bootstrap(spec0: BuildSpec, container_pkg: string, native: bo
     ;; container's own filesystem (chroot/mount privileges live there),
     ;; then copy the result out onto the host.
     let cmd: string = "debootstrap --variant=minbase --arch=amd64 " + spec0.suite + " /tmp/builder-rootfs " + spec0.mirror
-    if util::run_argv_status_visible("isolator", ["exec", container_pkg, "--", "sh", "-c", cmd]) != 0 is
+    if !hco::run_visible(["exec", container_pkg, "sh", "-c", cmd]) is
         return "debootstrap failed inside the isolator container"
     end
-    if util::run_argv_status_visible("podman", ["cp", container_pkg + ":/tmp/builder-rootfs/.", rootfs]) != 0 is
+    if !copy_rootfs_out(container_pkg, rootfs) is
         return "failed to copy bootstrapped rootfs out of the container"
     end
     return ""
 end
 
-fn run_pacstrap_bootstrap(spec0: BuildSpec, container_pkg: string, native: bool, rootfs: string) -> string is
-    let mut base_packages: [string] = ["base", "linux", "podman"]
+fn run_pacstrap_bootstrap(spec0: spec::BuildSpec, container_pkg: string, native: bool, rootfs: string) -> string is
+    let mut base_packages: [string] = ["base", "linux", "iproute2", "iptables"]
     base_packages = array_concat(base_packages, spec0.packages)
 
     if native is
@@ -259,14 +274,14 @@ fn run_pacstrap_bootstrap(spec0: BuildSpec, container_pkg: string, native: bool,
     ;; path inside the container, then copy the result out — same pattern
     ;; as the debootstrap fallback.
     let init_cmd: string = "pacman-key --init && pacman-key --populate archlinux"
-    if util::run_argv_status_visible("isolator", ["exec", container_pkg, "--", "sh", "-c", init_cmd]) != 0 is
+    if !hco::run_visible(["exec", container_pkg, "sh", "-c", init_cmd]) is
         log::log_warn("pacman-key init inside the container reported an issue (continuing — it may already be initialized)")
     end
     let pacstrap_cmd: string = "pacstrap -c -G /tmp/builder-rootfs " + util::string_join(base_packages, " ")
-    if util::run_argv_status_visible("isolator", ["exec", container_pkg, "--", "sh", "-c", pacstrap_cmd]) != 0 is
+    if !hco::run_visible(["exec", container_pkg, "sh", "-c", pacstrap_cmd]) is
         return "pacstrap failed inside the isolator container"
     end
-    if util::run_argv_status_visible("podman", ["cp", container_pkg + ":/tmp/builder-rootfs/.", rootfs]) != 0 is
+    if !copy_rootfs_out(container_pkg, rootfs) is
         return "failed to copy bootstrapped rootfs out of the container"
     end
     return ""
@@ -314,7 +329,7 @@ fn write_resolv_conf(rootfs: string) -> string is
     return ""
 end
 
-fn chroot_apt_install(spec0: BuildSpec, rootfs: string, packages: [string]) -> string is
+fn chroot_apt_install(spec0: spec::BuildSpec, rootfs: string, packages: [string]) -> string is
     let mut sources_line: string = "deb " + spec0.mirror + " " + spec0.suite + " main universe\n"
     if spec0.base == "debian" is
         sources_line = "deb " + spec0.mirror + " " + spec0.suite + " main\n"
@@ -426,14 +441,14 @@ end
 ;; Packaging
 ;; ---------------------------------------------------------------------------
 
-fn package_output(spec0: BuildSpec, rootfs: string, out_abs: string) -> string is
+fn package_output(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
     if spec0.output_format == "rootfs" is return package_rootfs_fallback(spec0, rootfs, out_abs) end
     if spec0.output_format == "iso"    is return package_iso(spec0, rootfs, out_abs) end
     if spec0.output_format == "qcow2"  is return package_qcow2(spec0, rootfs, out_abs) end
     return "unknown output format \"" + spec0.output_format + "\""
 end
 
-fn package_iso(spec0: BuildSpec, rootfs: string, out_abs: string) -> string is
+fn package_iso(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
     log::log_warn("ISO output is experimental and needs grub-mkrescue + xorriso on the host.")
     if util::which("grub-mkrescue") == "" is
         log::log_warn("grub-mkrescue not found — falling back to a rootfs tarball only.")
@@ -461,7 +476,7 @@ end
 ;; loop-device and mount privileges and has NOT been exercised against a
 ;; real boot (no VM available to test in during development); treat it as
 ;; a best-effort implementation, not a verified one.
-fn package_qcow2(spec0: BuildSpec, rootfs: string, out_abs: string) -> string is
+fn package_qcow2(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
     log::log_warn("qcow2 output is experimental: partitioning + grub-install + qemu-img convert, not yet verified against an actual boot.")
 
     let required: [string] = ["qemu-img", "sfdisk", "losetup", "mkfs.ext4", "grub-install", "partprobe"]
@@ -585,7 +600,7 @@ fn estimate_image_size_mb(rootfs: string) -> int is
     return mb
 end
 
-fn package_rootfs_fallback(spec0: BuildSpec, rootfs: string, out_abs: string) -> string is
+fn package_rootfs_fallback(spec0: spec::BuildSpec, rootfs: string, out_abs: string) -> string is
     let tar_path: string = util::path_join(out_abs, spec0.name + "-rootfs.tar.gz")
     log::log_step("Packaging rootfs tarball: " + tar_path)
     if util::run_argv_status_visible("tar", ["-C", rootfs, "-czf", tar_path, "."]) != 0 is
