@@ -5,4 +5,5 @@ using: 2027
 mod util
 mod hkfmt
 mod jsonlite
+mod sysconf
 mod hco
