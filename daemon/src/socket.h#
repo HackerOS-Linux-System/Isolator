@@ -1,4 +1,7 @@
-mod util
+using: 2027
+
+get [workspace::shared]
+
 mod scheduler
 mod config
 mod log
@@ -6,7 +9,6 @@ mod log
 ;; (undefined fn at codegen time — see jsonlite.h#'s doc comment for the
 ;; full story). jsonlite.h# is a real JSON parser that actually works,
 ;; used below instead.
-mod jsonlite
 
 fn requests_dir(socket_path: string) -> string is
     return socket_path + ".d"
@@ -21,8 +23,8 @@ end
 ;; poll_and_serve checks for exactly one pending request and answers it (if
 ;; any), returning the possibly-updated Scheduler. Called once per second
 ;; from the main loop.
-pub fn poll_and_serve(s0: Scheduler, socket_path: string, started_at_ms: int) -> Scheduler is
-    let mut s: Scheduler = s0
+pub fn poll_and_serve(s0: scheduler::Scheduler, socket_path: string, started_at_ms: int) -> scheduler::Scheduler is
+    let mut s: scheduler::Scheduler = s0
     let dir: string = requests_dir(socket_path)
     let entries: [string] = util::list_dir_names(dir)
     let n: int = array_len(entries)
@@ -48,7 +50,7 @@ pub fn poll_and_serve(s0: Scheduler, socket_path: string, started_at_ms: int) ->
     return s
 end
 
-fn handle_request(s: Scheduler, raw: string, started_at_ms: int) -> string is
+fn handle_request(s: scheduler::Scheduler, raw: string, started_at_ms: int) -> string is
     let req: jsonlite::JVal = jsonlite::jl_parse(raw)
     let action: string = jsonlite::jl_get_str(req, "action")
 
@@ -81,14 +83,14 @@ fn json_escape(s: string) -> string is
     return "\"" + s3 + "\""
 end
 
-fn status_response(s: Scheduler, started_at_ms: int) -> string is
+fn status_response(s: scheduler::Scheduler, started_at_ms: int) -> string is
     let uptime_secs: int = (time_ms() - started_at_ms) / 1000
     let mut last_run_json: string = "{"
     let n: int = array_len(s.last_run)
     let mut i: int = 0
     while i < n is
         if i > 0 is last_run_json = last_run_json + "," end
-        let tr: TaskRun = s.last_run[i]
+        let tr: scheduler::TaskRun = s.last_run[i]
         last_run_json = last_run_json + json_escape(tr.name) + ":" + json_escape(util::format_rfc3339(tr.last_run_ms / 1000))
         i += 1
     end
