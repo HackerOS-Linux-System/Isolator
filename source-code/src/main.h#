@@ -1,0 +1,8 @@
+using: 2027
+
+get [workspace::core]
+
+fn main() is
+    env_set("ISOLATOR_APP", "isolator")
+    app::run()
+end
