@@ -1,5 +1,7 @@
-mod hkfmt
-mod util
+using: 2027
+
+get [workspace::shared]
+
 
 ;; BuildSpec is a fully-resolved build request: the .hk file's contents,
 ;; merged with an optional live-build-inspired companion directory of the
@@ -28,9 +30,9 @@ fn empty_spec() -> BuildSpec is
     }
 end
 
-fn get(m: HkMap, key: string, def: string) -> string is
+fn get(m: hkfmt::HkMap, key: string, def: string) -> string is
     if !hkfmt::hkmap_has(m, key) is return def end
-    let v: HkValue = hkfmt::hkmap_get(m, key)
+    let v: hkfmt::HkValue = hkfmt::hkmap_get(m, key)
     if v.kind == "string" || v.kind == "number" || v.kind == "bool" is return hkfmt::hk_as_string(v) end
     return def
 end
@@ -76,19 +78,19 @@ end
 ;; Returns ("", spec) on success, or (error, empty_spec).
 pub fn parse_build_spec(path: string) -> (string, BuildSpec) is
     let abs: string = path
-    let __dstr38: (string, HkDocument) = hkfmt::load_hk_file(abs)
+    let __dstr38: (string, hkfmt::HkDocument) = hkfmt::load_hk_file(abs)
     let err: string = __dstr38.0
-    let doc0: HkDocument = __dstr38.1
+    let doc0: hkfmt::HkDocument = __dstr38.1
     if err != "" is return ("parsing " + abs + ": " + err, empty_spec()) end
-    let __dstr39: (string, HkDocument) = hkfmt::resolve_interpolations(doc0)
+    let __dstr39: (string, hkfmt::HkDocument) = hkfmt::resolve_interpolations(doc0)
     let interp_err: string = __dstr39.0
-    let doc: HkDocument = __dstr39.1
+    let doc: hkfmt::HkDocument = __dstr39.1
     if interp_err != "" is return (interp_err, empty_spec()) end
 
-    let distro: HkMap = hkfmt::hkdoc_section(doc, "distro")
-    let kernel: HkMap = hkfmt::hkdoc_section(doc, "kernel")
-    let pkg_sec: HkMap = hkfmt::hkdoc_section(doc, "packages")
-    let output: HkMap = hkfmt::hkdoc_section(doc, "output")
+    let distro: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "distro")
+    let kernel: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "kernel")
+    let pkg_sec: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "packages")
+    let output: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "output")
 
     let mut spec: BuildSpec = BuildSpec {
         spec_path: abs,
