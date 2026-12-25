@@ -1,1 +1,89 @@
+#!/usr/bin/env wren
+// ipm — krótki interfejs w stylu apt dla Isolatora.
+// Wymaga wren-console (moduł "os" z Process.exec) — tego samego interpretera,
+// którego używają skrypty HackerOS.
+import "os" for Process
 
+var VERSION = "0.1.0"
+
+// alias ipm -> komenda isolator
+var COMMANDS = {
+  "install": "install", "i": "install", "add": "install",
+  "remove": "remove", "rm": "remove", "uninstall": "remove",
+  "search": "search", "s": "search",
+  "info": "info", "show": "info",
+  "list": "list", "ls": "list",
+  "update": "refresh",
+  "upgrade": "upgrade",
+  "containers-update": "update",
+  "autoremove": "autoremove", "clean": "clean", "status": "status",
+  "tui": "tui", "ui": "tui",
+  "exec": "exec", "snapshot": "snapshot", "rollback": "rollback",
+  "snapshots": "snapshots", "init": "init"
+}
+
+// komendy, które w isolator przyjmują dokładnie jeden pakiet
+var PER_PACKAGE = ["install", "remove", "info"]
+
+var usage = Fn.new {
+  System.print("ipm %(VERSION) — zarządzanie pakietami przez Isolatora
+
+Użycie: ipm <komenda> [pakiety...] [flagi]
+
+  install|i  <pkg...>   instalacja         (--isolated, --dry-run)
+  remove|rm  <pkg...>   usunięcie          (--force, --dry-run)
+  search|s   <fraza>    szukanie
+  info|show  <pkg...>   opis pakietu
+  list|ls               zainstalowane
+  update                odśwież katalog pakietów
+  upgrade               zaktualizuj system i kontenery
+  tui                   interaktywna przeglądarka
+
+Pozostałe: autoremove, clean, status, exec, snapshot, rollback,
+snapshots, init, containers-update")
+}
+
+// Argumenty idą jako lista argv, bez powłoki, więc nie ma czego wstrzyknąć.
+var isolator = Fn.new {|args| Process.exec("isolator", args) }
+
+var main = Fn.new {
+  var argv = Process.arguments
+  if (argv.count == 0 || ["help", "-h", "--help"].contains(argv[0])) {
+    usage.call()
+    return 0
+  }
+  if (argv[0] == "-v" || argv[0] == "--version") {
+    System.print("ipm %(VERSION)")
+    return isolator.call(["--version"])
+  }
+
+  var command = COMMANDS[argv[0]]
+  if (command == null) {
+    System.print("ipm: nieznana komenda '%(argv[0])' (zobacz: ipm help)")
+    return 2
+  }
+
+  var rest = argv[1..-1].toList
+  // wszystko po "--" należy do programu uruchamianego przez exec
+  if (command == "exec") return isolator.call([command] + rest)
+  if (!PER_PACKAGE.contains(command)) return isolator.call([command] + rest)
+
+  var flags = rest.where {|a| a.startsWith("-") }.toList
+  var packages = rest.where {|a| !a.startsWith("-") }.toList
+  if (packages.count == 0) {
+    System.print("ipm: podaj nazwę pakietu")
+    return 2
+  }
+
+  var failed = []
+  for (pkg in packages) {
+    if (isolator.call([command, pkg] + flags) != 0) failed.add(pkg)
+  }
+  if (failed.count > 0) {
+    System.print("ipm: nie powiodło się: %(failed.join(", "))")
+    return 1
+  }
+  return 0
+}
+
+Process.exit(main.call())
