@@ -1,0 +1,13 @@
+using: 2027
+
+;; Cienka warstwa nad biblioteką progress-bar (bit.io). Każdy krok to osobna
+;; linia z paskiem, więc komunikaty z kroku lądują pod nią i nic się nie nadpisuje.
+
+get [bit::progress-bar as pbar]
+
+pub fn step(done: int, total: int, label: string) is
+    let mut pb = pbar::quick_bar_themed(total, label, "blocks")
+    pb = pb.set(done).set_message(label)
+    pb.draw()
+    writeln("")
+end
