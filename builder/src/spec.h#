@@ -20,6 +20,14 @@ pub struct BuildSpec is
     pub output_path:     string
     pub spec_path:       string
     pub config_dir:      string   ;; the companion dir, if one was found
+    pub immutable:       bool     ;; [system] — włącza etap finalizacji
+    pub bootc:           bool
+    pub layout:          string   ;; "hackeros" | "standard"
+    pub package_manager: string   ;; "none" | "keep"
+    pub bootc_ref:       string
+    pub edition:         string
+    pub version:         string
+    pub policy_json:     string
 end
 
 fn empty_spec() -> BuildSpec is
@@ -27,6 +35,8 @@ fn empty_spec() -> BuildSpec is
         name: "", base: "", suite: "", mirror: "", kernel_package: "", hostname: "",
         packages: [], hooks: [], includes_dir: "", output_format: "", output_path: "",
         spec_path: "", config_dir: "",
+        immutable: false, bootc: false, layout: "standard", package_manager: "keep",
+        bootc_ref: "", edition: "", version: "", policy_json: "",
     }
 end
 
@@ -92,6 +102,22 @@ pub fn parse_build_spec(path: string) -> (string, BuildSpec) is
     let pkg_sec: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "packages")
     let output: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "output")
 
+    let system: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "system")
+    let policy: hkfmt::HkMap = hkfmt::hkdoc_section(doc, "policy")
+    let immutable: bool = hkfmt::hk_get_bool(system, "immutable", false)
+    let mut def_layout: string = "standard"
+    let mut def_pm: string = "keep"
+    if immutable is
+        def_layout = "hackeros"
+        def_pm = "none"
+    end
+    ;; domyślnie polityka jest restrykcyjna
+    let policy_json: string = "{{" +
+        "\"require_checksum\": " + to_string(hkfmt::hk_get_bool(policy, "require_checksum", true)) + ", " +
+        "\"allow_system_containers\": " + to_string(hkfmt::hk_get_bool(policy, "allow_system_containers", false)) + ", " +
+        "\"allow_desktop_environments\": " + to_string(hkfmt::hk_get_bool(policy, "allow_desktop_environments", false)) +
+        "}}"
+
     let mut spec: BuildSpec = BuildSpec {
         spec_path: abs,
         name: get(distro, "name", base_no_ext(abs)),
@@ -106,6 +132,14 @@ pub fn parse_build_spec(path: string) -> (string, BuildSpec) is
         output_format: get(output, "format", "rootfs"),
         output_path: get(output, "path", "./build-output"),
         config_dir: "",
+        immutable: immutable,
+        bootc: hkfmt::hk_get_bool(system, "bootc", false),
+        layout: get(system, "layout", def_layout),
+        package_manager: get(system, "package_manager", def_pm),
+        bootc_ref: get(system, "bootc_ref", ""),
+        edition: get(system, "edition", ""),
+        version: get(system, "version", "0"),
+        policy_json: policy_json,
     }
     if spec.mirror == "" is spec.mirror = default_mirror(spec.base) end
     if spec.hostname == "" is spec.hostname = spec.name end
@@ -226,12 +260,45 @@ fn sort_strings(a: [string]) -> [string] is
     return arr
 end
 
+;; true, gdy s składa się tylko z liter, cyfr i znaków z extra (pusty też).
+fn only_safe(s: string, extra: string) -> bool is
+    let ok: string = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" + extra
+    let n: int = string_len(s)
+    let mut i: int = 0
+    while i < n is
+        if !string_contains(ok, string_at(s, i)) is return false end
+        i += 1
+    end
+    return true
+end
+
 fn validate_spec(spec: BuildSpec) -> string is
     if spec.base != "debian" && spec.base != "ubuntu" && spec.base != "archlinux" is
         return "[distro] -> base: unsupported base \"" + spec.base + "\" (supported: debian, ubuntu, archlinux)"
     end
-    if spec.output_format != "rootfs" && spec.output_format != "iso" && spec.output_format != "qcow2" is
-        return "[output] -> format: unsupported format \"" + spec.output_format + "\" (supported: rootfs, iso, qcow2)"
+    let f: string = spec.output_format
+    if f != "rootfs" && f != "iso" && f != "qcow2" && f != "oci" is
+        return "[output] -> format: unsupported format \"" + f + "\" (supported: rootfs, oci, iso, qcow2)"
+    end
+    if spec.layout != "hackeros" && spec.layout != "standard" is
+        return "[system] -> layout: expected hackeros or standard"
+    end
+    if spec.package_manager != "none" && spec.package_manager != "keep" is
+        return "[system] -> package_manager: expected none or keep"
+    end
+    if !spec.immutable && (spec.bootc || spec.layout != "standard" || spec.package_manager != "keep") is
+        return "[system] options require immutable => true"
+    end
+    if spec.bootc && spec.base == "archlinux" is
+        return "[system] -> bootc is supported only for debian and ubuntu"
+    end
+    if spec.bootc && (f == "iso" || f == "qcow2") is
+        return "bootc images are built as 'oci'; make a disk with `bootc install to-disk`"
+    end
+    ;; te wartości trafiają do powłoki i JSON-a
+    if spec.name == "" || !only_safe(spec.name, "._-") || !only_safe(spec.bootc_ref, "._-") ||
+       !only_safe(spec.edition, "._- ") || !only_safe(spec.version, "._-") is
+        return "name / edition / version / bootc_ref contain characters that are not allowed"
     end
     return ""
 end
