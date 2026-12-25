@@ -1,6 +1,8 @@
-use "bit -> gtk"       from "gtk"
-use "std -> strings"     from "strings"
-use "std -> collections" from "col"
+using: 2027
+
+get [bit::gtk]
+get [std::strings] from [*]
+get [std::collections as col] from [*]
 
 mod package
 mod isolator_client
