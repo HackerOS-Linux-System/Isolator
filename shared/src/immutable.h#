@@ -1,0 +1,53 @@
+using: 2027
+
+get [workspace::shared]
+
+mod spec
+mod log
+mod scripts
+
+;; /config.json — czytany przez isolator (shared/src/sysconf.h#). Root, 0444.
+fn config_json(s: spec::BuildSpec) -> string is
+    return "{{\n" +
+        "  \"name\": \"" + s.name + "\",\n" +
+        "  \"edition\": \"" + s.edition + "\",\n" +
+        "  \"version\": \"" + s.version + "\",\n" +
+        "  \"system\": {{\"immutable\": true, \"bootc\": " + to_string(s.bootc) + ", \"layout\": \"" + s.layout + "\"}},\n" +
+        "  \"isolator\": {{\"store\": \"/packages\"}},\n" +
+        "  \"policy\": " + s.policy_json + "\n" +
+        "}}\n"
+end
+
+;; Buduje ostree + bootc + initramfs wewnątrz chroot (wymaga zamontowanych /proc itd.).
+pub fn install_bootc(s: spec::BuildSpec, rootfs: string) -> string is
+    log::log_step("Building bootc inside the chroot (this takes a while)")
+    let script: string = util::path_join(rootfs, "usr/local/hackeros-bootc.sh")
+    file_write(script, scripts::bootc_sh())
+    let cmd: string = "BOOTC_REF=" + util::shell_quote(s.bootc_ref) + " chroot " + util::shell_quote(rootfs) +
+        " /bin/sh /usr/local/hackeros-bootc.sh"
+    let rc: int = util::system_visible(cmd)
+    file_delete(script)
+    if rc != 0 is return "bootc setup failed" end
+    return ""
+end
+
+;; Ostatni krok: usunięcie menedżera pakietów, układ katalogów, /config.json.
+pub fn finalize(s: spec::BuildSpec, rootfs: string) -> string is
+    log::log_step("Finalizing immutable image (layout: " + s.layout + ", package manager: " + s.package_manager + ")")
+    let script: string = rootfs + ".finalize.sh"
+    file_write(script, scripts::finalize_sh())
+    let mut bootc: string = "0"
+    if s.bootc is bootc = "1" end
+    let cmd: string = "ROOT=" + util::shell_quote(rootfs) + " BOOTC=" + bootc +
+        " LAYOUT=" + util::shell_quote(s.layout) + " PKGMGR=" + util::shell_quote(s.package_manager) +
+        " sh " + util::shell_quote(script)
+    let rc: int = util::system_visible(cmd)
+    file_delete(script)
+    if rc != 0 is return "finalize failed" end
+
+    let conf: string = util::path_join(rootfs, "config.json")
+    file_write(conf, config_json(s))
+    if util::run_argv_status_visible("chmod", ["0444", conf]) != 0 is return "cannot protect /config.json" end
+    log::log_done("Wrote /config.json")
+    return ""
+end
