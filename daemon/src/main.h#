@@ -1,9 +1,14 @@
-use "std -> env" from "env"
+using: 2027
+
+get [bit::colors]
+
+get [workspace::shared]
+
+get [std::env] from [*]
 ;; FIX: `std -> json`'s get_obj/get_int have no working backend on this
 ;; compiler (undefined fn at codegen time — see jsonlite.h#'s doc comment
 ;; for the full story). jsonlite.h# is a real JSON parser that actually
 ;; works, used below instead.
-mod jsonlite
 
 extern static [c] is
     fn exit(code: int)
@@ -13,7 +18,6 @@ mod config
 mod log
 mod scheduler
 mod socket
-mod util
 
 let USAGE_TEXT: string =
     "isolator-daemon — unattended scheduling for Isolator's own maintenance\n" +
@@ -51,7 +55,7 @@ let USAGE_TEXT: string =
     "  WantedBy=multi-user.target"
 
 fn print_usage() is
-    write(USAGE_TEXT)
+    writeln(USAGE_TEXT)
 end
 
 ;; check_isolator mirrors Builder's own dependency check — the daemon does
@@ -113,21 +117,21 @@ end
 fn run_daemon(config_path: string) is
     let iso_err: string = check_isolator()
     if iso_err != "" is
-        write(iso_err)
+        writeln(colors::red("✗ ") + iso_err)
         exit(1)
     end
 
-    let __dstr21: (string, DaemonConfig) = config::load_daemon_config(config_path)
+    let __dstr21: (string, config::DaemonConfig) = config::load_daemon_config(config_path)
     let cfg_err: string = __dstr21.0
-    let cfg: DaemonConfig = __dstr21.1
+    let cfg: config::DaemonConfig = __dstr21.1
     if cfg_err != "" is
-        write(cfg_err)
+        writeln(colors::red("✗ ") + cfg_err)
         exit(1)
     end
 
-    let logger: Logger = log::new_logger(cfg.log_path)
+    let logger: log::Logger = log::new_logger(cfg.log_path)
     let started_at_ms: int = time_ms()
-    let mut sched: Scheduler = scheduler::new_scheduler(cfg, logger)
+    let mut sched: scheduler::Scheduler = scheduler::new_scheduler(cfg, logger)
 
     socket::ensure_requests_dir(cfg.socket_path)
     log::log_printf(logger, "daemon started — update every " + to_string(cfg.update_interval_secs) + "s, autoremove every " + to_string(cfg.autoremove_interval_secs) + "s, clean every " + to_string(cfg.clean_interval_secs) + "s")
@@ -161,25 +165,25 @@ fn run_status_cmd(args: [string]) is
     let flag_val: string = value_after_flag(args, "--socket")
     if flag_val != "" is socket_path = flag_val end
 
-    let result: QueryResult = socket::query_daemon(socket_path, "status", "", false)
+    let result: socket::QueryResult = socket::query_daemon(socket_path, "status", "", false)
     if !result.reached is
-        write("could not reach daemon at " + socket_path + ": " + result.error)
-        write("(is it running? try: isolator-daemon run &)")
+        writeln(colors::red("✗ ") + "could not reach daemon at " + socket_path + ": " + result.error)
+        writeln("(is it running? try: isolator-daemon run &)")
         exit(1)
     end
     if !result.ok is
-        write("daemon returned an error: " + result.error)
+        writeln(colors::red("✗ ") + "daemon returned an error: " + result.error)
         exit(1)
     end
 
     let obj: jsonlite::JVal = jsonlite::jl_parse(result.body)
     let status: jsonlite::JVal = jsonlite::jl_get_obj(obj, "status")
-    write("uptime:              " + to_string(jsonlite::jl_get_int(status, "uptime_secs")) + "s")
-    write("update interval:     " + to_string(jsonlite::jl_get_int(status, "update_interval_secs")) + "s")
-    write("autoremove interval: " + to_string(jsonlite::jl_get_int(status, "autoremove_interval_secs")) + "s")
-    write("clean interval:      " + to_string(jsonlite::jl_get_int(status, "clean_interval_secs")) + "s")
-    write("last run:")
-    write("  (see daemon log for per-task timestamps — compact JSON summary above)")
+    writeln("uptime:              " + to_string(jsonlite::jl_get_int(status, "uptime_secs")) + "s")
+    writeln("update interval:     " + to_string(jsonlite::jl_get_int(status, "update_interval_secs")) + "s")
+    writeln("autoremove interval: " + to_string(jsonlite::jl_get_int(status, "autoremove_interval_secs")) + "s")
+    writeln("clean interval:      " + to_string(jsonlite::jl_get_int(status, "clean_interval_secs")) + "s")
+    writeln("last run:")
+    writeln("  (see daemon log for per-task timestamps — compact JSON summary above)")
 end
 
 fn run_trigger_cmd(args: [string]) is
@@ -188,33 +192,33 @@ fn run_trigger_cmd(args: [string]) is
     let pos: [string] = positional_args(args)
 
     if array_len(pos) != 1 is
-        write("usage: daemon trigger [--dry-run] [--socket PATH] <update|autoremove|clean|snapshot|rollback>")
+        writeln(colors::yellow("⚠ ") + "usage: daemon trigger [--dry-run] [--socket PATH] <update|autoremove|clean|snapshot|rollback>")
         exit(1)
     end
     let task: string = pos[0]
 
     if socket_path != "" is
-        let result: QueryResult = socket::query_daemon(socket_path, "trigger", task, dry_run)
+        let result: socket::QueryResult = socket::query_daemon(socket_path, "trigger", task, dry_run)
         if !result.reached is
-            write("could not reach daemon at " + socket_path + ": " + result.error)
+            writeln(colors::red("✗ ") + "could not reach daemon at " + socket_path + ": " + result.error)
             exit(1)
         end
         if !result.ok is
-            write("trigger failed: " + result.error)
+            writeln(colors::red("✗ ") + "trigger failed: " + result.error)
             exit(1)
         end
-        write("triggered: " + task)
+        writeln(colors::green("✓ ") + "triggered: " + task)
         return
     end
 
     let iso_err: string = check_isolator()
     if iso_err != "" is
-        write(iso_err)
+        writeln(colors::red("✗ ") + iso_err)
         exit(1)
     end
     let trigger_err: string = scheduler::trigger_now(task, dry_run)
     if trigger_err != "" is
-        write(trigger_err)
+        writeln(colors::red("✗ ") + trigger_err)
         exit(1)
     end
 end
@@ -246,8 +250,8 @@ fn main() is
     else if cmd == "-h" || cmd == "--help" || cmd == "help" is
         print_usage()
     else is
-        write("unknown command \"" + cmd + "\"")
-        write("")
+        writeln(colors::red("✗ ") + "unknown command \"" + cmd + "\"")
+        writeln("")
         print_usage()
         exit(1)
     end
