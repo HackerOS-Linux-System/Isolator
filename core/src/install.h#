@@ -17,6 +17,7 @@ mod wrapper
 mod gui
 mod helpers
 mod types
+mod progress
 mod constants
 
 fn catalog_libs_to_names(libs: [types::PackageInfo]) -> [string] is
@@ -34,14 +35,14 @@ fn bool_label_str(b: bool, if_true: string, if_false: string) -> string is
     return if b then if_true else if_false 
 end
 
-pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
+pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) -> bool is
     let name_err: string = security::validate_package_name(pkg)
     if name_err != "" is
         helpers::print_error(name_err)
-        return
+        return false
     end
 
-    if !repo::load_repo(false) is return end
+    if !repo::load_repo(false) is return false end
 
     let repo_packages: [types::PackageInfo] = repo::read_repo_packages()
     let __dstr77: (bool, types::PackageInfo) = find_package(repo_packages, pkg)
@@ -50,12 +51,12 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
     if !found is
         helpers::print_error("Package '" + pkg + "' not found in repository")
         helpers::print_info("Try: " + constants::app() + " search <term>")
-        return
+        return false
     end
     let libs_err: string = security::validate_package_names(info.libs)
     if libs_err != "" is
         helpers::print_error("Repository entry has unsafe dependency list: " + libs_err)
-        return
+        return false
     end
 
     let installed: [types::InstalledPackage] = helpers_state::load_installed()
@@ -64,7 +65,7 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
     let existing: types::InstalledPackage = __dstr78.1
     if already is
         helpers::print_warn("Package '" + pkg + "' is already installed (container: " + existing.cont + ")")
-        return
+        return true
     end
 
     let __dstr79: (bool, distros::Distro) = distros::lookup_distro(info.distro)
@@ -72,7 +73,7 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
     let d: distros::Distro = __dstr79.1
     if !distro_ok is
         helpers::print_error("Unknown distro: " + info.distro)
-        return
+        return false
     end
 
     if info.kind == "de" && !config::load_config().allow_desktop_environments is
@@ -129,13 +130,13 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
             writeln("  - .desktop launcher in ~/.local/share/applications")
         end
         helpers::print_info("[dry-run] No changes made")
-        return
+        return true
     end
 
     if isolated is
         if !util::dir_create_all(home_dir) is
             helpers::print_error("Failed to create isolated home directory")
-            return
+            return false
         end
         let __dstr81: (int, string) = util::run_capture("chmod 700 " + util::shell_quote(home_dir))
         let rc: int = __dstr81.0
@@ -143,18 +144,19 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
         helpers::print_info("Isolated mode: home → " + home_dir)
     end
 
+    progress::step(1, 4, "kontener")
     let mut new_container: bool = false
     if !container::container_exists(cont_name) is
         if !container::create_container(cont_name, d.image, home_dir, info.kind, d.init_system) is
             helpers::print_error("Failed to create container '" + cont_name + "'")
-            return
+            return false
         end
         new_container = true
     else is
         helpers::print_info("Reusing existing container '" + cont_name + "'")
         if !container::ensure_container_running(cont_name) is
             helpers::print_error("Failed to start container '" + cont_name + "'")
-            return
+            return false
         end
     end
 
@@ -203,12 +205,14 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
         packages_to_install = array_concat(array_concat(recognized_libs, raw_libs), [pkg])
     end
 
+    progress::step(2, 4, "instalacja pakietów")
     let install_cmd: string = distros::adapter_install(info.distro) + " " + util::string_join(packages_to_install, " ")
     if !exec::exec_in_container_with_spinner(cont_name, install_cmd, "Installing " + pkg + " in container...", true) is
         helpers::print_error("Installation failed")
-        return
+        return false
     end
 
+    progress::step(3, 4, "integracja z systemem")
     if info.kind == "de" is
         helpers::print_info("This is a full desktop environment — there's no single binary to wrap.")
         helpers::print_info("Enter it with: " + constants::app() + " exec " + pkg + " -- bash")
@@ -232,7 +236,7 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
     else is
         if !wrapper::create_wrapper(pkg, cont_name) is
             helpers::print_error("Failed to create wrapper script in ~/.local/bin")
-            return
+            return false
         end
     end
 
@@ -251,9 +255,11 @@ pub fn handle_install(pkg: string, isolated: bool, dry_run: bool) is
     })
     if !helpers_state::save_installed(updated_installed) is
         helpers::print_error("Failed to save installed info")
-        return
+        return false
     end
     helpers::print_success("'" + pkg + "' installed successfully → " + util::path_join(util::path_join(env_get("HOME"), ".local/bin"), pkg))
+    progress::step(4, 4, "gotowe")
+    return true
 end
 
 fn find_package(repo_packages: [types::PackageInfo], name: string) -> (bool, types::PackageInfo) is
