@@ -1,22 +1,23 @@
 [package]
 -> name        => isolated
--> version     => 0.7.0
--> description => Podman-based package manager, always-isolated variant
+-> version     => 0.8.0
+-> description => HackerOS Containers-based package manager, always-isolated variant
 -> authors     => ["HackerOS-Linux-System"]
 -> license     => Apache-2.0
 -> lang        => h#
 
 [edition]
--> edition   => 2026
--> toolchain => 0.9
+-> edition => 2027
 
 [layout]
 -> src     => src
 -> entry   => src/main.h#
--> include => ../source-code/src
 
 [build]
 -> link => static
 
 [default-build]
 -> profile => release
+
+[dependencies]
+-> colors => newest
