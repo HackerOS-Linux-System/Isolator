@@ -1,7 +1,7 @@
 using: 2027
 
 get [bit::colors]
-get [bit::tui]
+get [bit::tui as bt]
 
 mod helpers
 
@@ -62,10 +62,5 @@ pub fn run_table(title: string, columns: [TableColumn], rows: [TableRow]) is
 end
 
 fn pad_to(s: string, width: int) -> string is
-    let len: int = string_len(s)
-    if len >= width is
-        if width <= 1 is return s end
-        return string_slice(s, 0, width - 1) + "…"
-    end
-    return s + string_repeat(" ", width - len)
+    return bt::pad_right(bt::truncate_str(s, width, "…"), width)
 end
