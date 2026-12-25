@@ -1,0 +1,237 @@
+using: 2027
+
+;; `isolator tui` — interaktywna przeglądarka katalogu na bibliotece tui (bit.io).
+;;
+;; Instalacja i usuwanie celowo dzieją się POZA pętlą TUI: program kończy się
+;; z zapisaną akcją, wykonuje ją na zwykłym terminalu (sudo może zapytać o
+;; hasło, widać paski postępu), po czym wraca do przeglądarki.
+
+get [workspace::shared]
+get [bit::tui as bt]
+
+mod repo
+mod helpers
+mod helpers_state
+mod config
+mod constants
+mod types
+mod install
+mod remove
+
+extern static [c] is
+    fn system(cmd: string) -> int
+end
+
+struct Model is
+    pub names:   [string]
+    pub info:    [string]   ;; "distro  typ", równolegle do names
+    pub have:    string     ;; "|a|b|c|" — zainstalowane
+    pub shown:   [int]      ;; indeksy po filtrze
+    pub query:   string
+    pub tab:     int        ;; 0 = katalog, 1 = zainstalowane
+    pub cursor:  int
+    pub width:   int
+    pub height:  int
+    pub confirm: bool
+    pub action:  string     ;; "", "install", "remove"
+    pub target:  string
+end
+
+fn is_have(m: Model, name: string) -> bool is
+    return string_contains(m.have, "|" + name + "|")
+end
+
+fn refilter(m0: Model) -> Model is
+    let mut m: Model = m0
+    let q: string = string_to_lower(m.query)
+    let mut out: [int] = []
+    let n: int = array_len(m.names)
+    let mut i: int = 0
+    while i < n is
+        let name: string = m.names[i]
+        if (m.tab == 0 || is_have(m, name)) && (q == "" || string_contains(name, q)) is
+            out.push(i)
+        end
+        i += 1
+    end
+    m.shown = out
+    m.cursor = 0
+    return m
+end
+
+fn page(m: Model) -> int is
+    let p: int = m.height - 8
+    if p < 3 is return 3 end
+    return p
+end
+
+fn move_by(m0: Model, delta: int) -> Model is
+    let mut m: Model = m0
+    let n: int = array_len(m.shown)
+    let mut c: int = m.cursor + delta
+    if c >= n is c = n - 1 end
+    if c < 0 is c = 0 end
+    m.cursor = c
+    return m
+end
+
+fn update(model_any: any, msg: any) -> (any, fn() -> any) is
+    let mut m: Model = model_any
+    if bt::is_ctrl_c(msg) is return (m, bt::cmd_quit()) end
+    if bt::msg_is_resize(msg) is
+        m.width = bt::msg_width(msg)
+        m.height = bt::msg_height(msg)
+        return (m, bt::cmd_none())
+    end
+    if !bt::msg_is_any_key(msg) is return (m, bt::cmd_none()) end
+    let key: string = bt::msg_key(msg)
+
+    if m.confirm is
+        if key == "y" || key == "t" || key == "enter" is
+            return (m, bt::cmd_quit())
+        end
+        m.confirm = false
+        m.action = ""
+        return (m, bt::cmd_none())
+    end
+
+    if key == "esc" is
+        if m.query == "" is return (m, bt::cmd_quit()) end
+        m.query = ""
+        return (refilter(m), bt::cmd_none())
+    end
+    if key == "tab" is
+        m.tab = 1 - m.tab
+        return (refilter(m), bt::cmd_none())
+    end
+    if key == "up" is return (move_by(m, 0 - 1), bt::cmd_none()) end
+    if key == "down" is return (move_by(m, 1), bt::cmd_none()) end
+    if key == "pgup" is return (move_by(m, 0 - page(m)), bt::cmd_none()) end
+    if key == "pgdown" is return (move_by(m, page(m)), bt::cmd_none()) end
+    if key == "home" is return (move_by(m, 0 - array_len(m.shown)), bt::cmd_none()) end
+    if key == "end" is return (move_by(m, array_len(m.shown)), bt::cmd_none()) end
+    if key == "enter" is
+        if array_len(m.shown) > 0 is
+            m.target = m.names[m.shown[m.cursor]]
+            m.action = "install"
+            if is_have(m, m.target) is m.action = "remove" end
+            m.confirm = true
+        end
+        return (m, bt::cmd_none())
+    end
+    if key == "backspace" is
+        let n: int = string_len(m.query)
+        if n > 0 is
+            m.query = string_slice(m.query, 0, n - 1)
+            return (refilter(m), bt::cmd_none())
+        end
+        return (m, bt::cmd_none())
+    end
+    ;; zwykły znak dopisuje się do filtra (nazwy pakietów to ASCII)
+    if string_len(key) == 1 && key != " " is
+        m.query = m.query + string_to_lower(key)
+        return (refilter(m), bt::cmd_none())
+    end
+    return (m, bt::cmd_none())
+end
+
+fn view(model_any: any) -> string is
+    let m: Model = model_any
+    let mut w: int = m.width
+    if w < 40 is w = 40 end
+    let name_w: int = w - 28
+    let total: int = array_len(m.shown)
+    let size: int = page(m)
+    let first: int = (m.cursor / size) * size
+
+    let mut tabs: string = bt::colorize("[ Katalog ]", "cyan") + "  Zainstalowane"
+    if m.tab == 1 is tabs = "Katalog  " + bt::colorize("[ Zainstalowane ]", "cyan") end
+
+    let mut body: string = ""
+    let mut r: int = 0
+    while r < size is
+        let pos: int = first + r
+        let mut line: string = ""
+        if pos < total is
+            let idx: int = m.shown[pos]
+            let name: string = m.names[idx]
+            let mut mark: string = " "
+            if is_have(m, name) is mark = "✓" end
+            let mut cur: string = " "
+            if pos == m.cursor is cur = "›" end
+            line = cur + mark + " " + bt::pad_right(bt::truncate_str(name, name_w, "…"), name_w) + " " + bt::truncate_str(m.info[idx], 20, "…")
+            if pos == m.cursor is line = bt::colorize(line, "cyan") end
+        end
+        body = body + line + "\n"
+        r += 1
+    end
+
+    let mut footer: string = bt::statusbar("pisz = szukaj  ↑↓ PgUp PgDn  Tab  Enter", "Esc wyjście", w)
+    if m.confirm is
+        let mut verb: string = "Zainstalować"
+        if m.action == "remove" is verb = "Usunąć" end
+        footer = bt::colorize(verb + " " + m.target + "? [y/n]", "yellow")
+    end
+    return tabs + "\nSzukaj: " + m.query + "_   (" + to_string(total) + ")\n\n" + body + footer
+end
+
+fn load_model(query: string, tab: int) -> Model is
+    let pkgs: [types::PackageInfo] = repo::read_repo_packages()
+    let installed: [types::InstalledPackage] = helpers_state::load_installed()
+    let mut names: [string] = []
+    let mut info: [string] = []
+    let n: int = array_len(pkgs)
+    let mut i: int = 0
+    while i < n is
+        let p: types::PackageInfo = pkgs[i]
+        names.push(p.name + "")
+        info.push(bt::pad_right(p.distro, 10) + " " + p.kind)
+        i += 1
+    end
+    let mut have: string = "|"
+    let ni: int = array_len(installed)
+    let mut j: int = 0
+    while j < ni is
+        have = have + installed[j].pkg + "|"
+        j += 1
+    end
+    let m: Model = Model {
+        names: names, info: info, have: have, shown: [], query: query, tab: tab,
+        cursor: 0, width: 80, height: 24, confirm: false, action: "", target: "",
+    }
+    return refilter(m)
+end
+
+pub fn run_browser() is
+    if system("test -t 0 && test -t 1") != 0 is
+        helpers::print_error("`" + constants::app() + " tui` needs an interactive terminal")
+        return
+    end
+    if !repo::load_repo(false) is return end
+
+    let mut query: string = ""
+    let mut tab: int = 0
+    let mut again: bool = true
+    while again is
+        let start: Model = load_model(query, tab)
+        ;; anotacja typu jest konieczna: bez niej backend C++ nie opakuje domknięcia
+        let init: fn() -> any = || start
+        let opts: any = bt::options_tick_ms(bt::options_title(bt::options_new(), constants::app()), 0)
+        let done: Model = bt::run_with(init, update, view, opts)
+        if done.action == "" || !done.confirm is
+            again = false
+        else is
+            query = done.query
+            tab = done.tab
+            if done.action == "install" is
+                let isolated: bool = constants::always_isolated() || config::load_config().default_isolated
+                let _ok: bool = install::handle_install(done.target, isolated, false)
+            else is
+                let _ok2: bool = remove::handle_remove(done.target, false, false)
+            end
+            writeln("")
+            writeln("Enter — wróć do przeglądarki")
+            let _rc: int = system("read -r _ </dev/tty")
+        end
+    end
+end
