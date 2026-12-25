@@ -131,56 +131,43 @@ fn to_rows(pkgs: [types::PackageInfo]) -> [tui::TableRow] is
     return rows
 end
 
-;; sort_packages: stable-ish selection sort by (distro, name) — small
-;; catalogs, simplicity over algorithmic sophistication is fine here.
+;; Sortowanie przez natywne sort_strings (O(n log n)). Poprzednie sortowanie
+;; przez wybieranie robiło ~55 mln porównań dla `search all` na 10 tys. wpisów.
+fn pick(pkgs: [types::PackageInfo], keys: [string]) -> [types::PackageInfo] is
+    let sorted: [string] = __builtin_sort_strings(keys)
+    let mut out: [types::PackageInfo] = []
+    let n: int = array_len(sorted)
+    let mut i: int = 0
+    while i < n is
+        let parts: [string] = string_split(sorted[i], "\t")
+        out.push(pkgs[util::string_to_int(parts[array_len(parts) - 1])])
+        i += 1
+    end
+    return out
+end
+
 fn sort_packages(pkgs: [types::PackageInfo]) -> [types::PackageInfo] is
-    let mut arr: [types::PackageInfo] = pkgs
-    let n: int = array_len(arr)
+    let mut keys: [string] = []
+    let n: int = array_len(pkgs)
     let mut i: int = 0
     while i < n is
-        let mut min_idx: int = i
-        let mut j: int = i + 1
-        while j < n is
-            if pkg_less(arr[j], arr[min_idx]) is min_idx = j end
-            j += 1
-        end
-        if min_idx != i is
-            let tmp: types::PackageInfo = arr[i]
-            arr[i] = arr[min_idx]
-            arr[min_idx] = tmp
-        end
+        let p: types::PackageInfo = pkgs[i]
+        keys.push(p.distro + "\t" + p.name + "\t" + to_string(i))
         i += 1
     end
-    return arr
+    return pick(pkgs, keys)
 end
 
-fn pkg_less(a: types::PackageInfo, b: types::PackageInfo) -> bool is
-    if a.distro != b.distro is return a.distro < b.distro end
-    return a.name < b.name
-end
-
-;; rank_by_score: selection sort by descending score.
+;; Malejąco po wyniku, przy remisie alfabetycznie.
 fn rank_by_score(pkgs: [types::PackageInfo], scores: [int]) -> [types::PackageInfo] is
-    let mut arr: [types::PackageInfo] = pkgs
-    let mut sc: [int] = scores
-    let n: int = array_len(arr)
+    let mut keys: [string] = []
+    let n: int = array_len(pkgs)
     let mut i: int = 0
     while i < n is
-        let mut max_idx: int = i
-        let mut j: int = i + 1
-        while j < n is
-            if sc[j] > sc[max_idx] is max_idx = j end
-            j += 1
-        end
-        if max_idx != i is
-            let tmp_p: types::PackageInfo = arr[i]
-            arr[i] = arr[max_idx]
-            arr[max_idx] = tmp_p
-            let tmp_s: int = sc[i]
-            sc[i] = sc[max_idx]
-            sc[max_idx] = tmp_s
-        end
+        let p: types::PackageInfo = pkgs[i]
+        ;; stała szerokość, żeby porządek tekstowy = liczbowy
+        keys.push(to_string(1000000 - scores[i]) + "\t" + p.name + "\t" + to_string(i))
         i += 1
     end
-    return arr
+    return pick(pkgs, keys)
 end
